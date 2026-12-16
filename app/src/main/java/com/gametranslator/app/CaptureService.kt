@@ -111,7 +111,8 @@ class CaptureService : Service() {
     private fun addViews() {
         panel = TextView(this).apply {
             setTextColor(Color.WHITE)
-            setBackgroundColor(Color.BLACK)
+            setBackgroundColor(Color.TRANSPARENT)
+            setShadowLayer(8f, 0f, 0f, Color.BLACK)
             textSize = 16f
             maxLines = 7
             textDirection = View.TEXT_DIRECTION_RTL
