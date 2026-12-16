@@ -212,7 +212,7 @@ class CaptureService : Service() {
             val mode = getSharedPreferences("gt", MODE_PRIVATE).getInt("mode", 0)
             val hit = (if (mode != 0) GameDictionary.lookup(s) else null) ?: cache.get(s)
             if (hit != null) { out[n] = hit; done() }
-            else tr.translate(s)
+            else tr.translate(Slang.normalize(s))
                 .addOnSuccessListener { out[n] = it; cache.put(s, it) }
                 .addOnFailureListener { out[n] = "نزّل اللغة العربية من التطبيق أولاً" }
                 .addOnCompleteListener { done() }
