@@ -178,7 +178,10 @@ class CaptureService : Service() {
         val b = grab() ?: return
         busy = true
         // skip our own panel so it is not re-read
-        val top = if (panel?.visibility == View.VISIBLE) panel!!.height + 80 else 0
+        val panelTop = if (panel?.visibility == View.VISIBLE) panel!!.height + 80 else 0
+        val mode = getSharedPreferences("gt", MODE_PRIVATE).getInt("mode", 0)
+        // GTA subtitles sit in the bottom third
+        val top = if (mode == 1) maxOf(panelTop, b.height * 65 / 100) else panelTop
         val src = if (top in 1 until b.height - 100)
             Bitmap.createBitmap(b, 0, top, b.width, b.height - top) else b
         ocr.process(InputImage.fromBitmap(src, 0))
@@ -205,7 +208,8 @@ class CaptureService : Service() {
             panel?.visibility = View.VISIBLE
         }
         lines.forEachIndexed { n, s ->
-            val hit = cache.get(s)
+            val mode = getSharedPreferences("gt", MODE_PRIVATE).getInt("mode", 0)
+            val hit = (if (mode != 0) GameDictionary.lookup(s) else null) ?: cache.get(s)
             if (hit != null) { out[n] = hit; done() }
             else tr.translate(s)
                 .addOnSuccessListener { out[n] = it; cache.put(s, it) }

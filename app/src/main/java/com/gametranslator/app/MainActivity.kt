@@ -12,6 +12,8 @@ import android.view.Gravity
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.RadioButton
+import android.widget.RadioGroup
 import com.google.mlkit.common.model.DownloadConditions
 import com.google.mlkit.nl.translate.TranslateLanguage
 import com.google.mlkit.nl.translate.Translation
@@ -36,6 +38,19 @@ class MainActivity : Activity() {
         fun button(t: String, f: () -> Unit) = root.addView(Button(this).apply {
             text = t
             setOnClickListener { f() }
+        })
+        val prefs = getSharedPreferences("gt", MODE_PRIVATE)
+        val modes = listOf("عام", "GTA 5: الحوار", "GTA 5: القوائم والمهام")
+        root.addView(RadioGroup(this).apply {
+            modes.forEachIndexed { i, name ->
+                addView(RadioButton(this@MainActivity).apply {
+                    id = 100 + i
+                    text = name
+                    textSize = 17f
+                })
+            }
+            check(100 + prefs.getInt("mode", 0))
+            setOnCheckedChangeListener { _, id -> prefs.edit().putInt("mode", id - 100).apply() }
         })
         button("1. تنزيل العربية") { download() }
         button("2. تشغيل المترجم") { start() }
