@@ -1,0 +1,229 @@
+package com.gametranslator.app
+
+import android.app.*
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.media.ImageReader
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
+import android.os.*
+import android.view.*
+import android.widget.TextView
+import com.google.mlkit.nl.translate.*
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import kotlin.math.abs
+
+class CaptureService : Service() {
+    private val main = Handler(Looper.getMainLooper())
+    private var projection: MediaProjection? = null
+    private var display: VirtualDisplay? = null
+    private var reader: ImageReader? = null
+    private var latest: Bitmap? = null
+    private lateinit var wm: WindowManager
+    private var panel: TextView? = null
+    private var toggle: TextView? = null
+    private var on = true
+    private var busy = false
+    private var alive = true
+    private var last = ""
+    private val cache = object : android.util.LruCache<String, String>(500) {}
+    private val ocr = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+    private val tr = Translation.getClient(TranslatorOptions.Builder()
+        .setSourceLanguage(TranslateLanguage.ENGLISH)
+        .setTargetLanguage(TranslateLanguage.ARABIC).build())
+
+    override fun onBind(i: Intent?): IBinder? = null
+
+    override fun onStartCommand(i: Intent?, flags: Int, id: Int): Int {
+        if (projection != null) return START_NOT_STICKY
+        if (i == null) { stopSelf(); return START_NOT_STICKY }
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel("tr", "Translator",
+            NotificationManager.IMPORTANCE_LOW))
+        val n = Notification.Builder(this, "tr")
+            .setSmallIcon(android.R.drawable.ic_menu_view)
+            .setContentTitle("مترجم الألعاب شغال").build()
+        if (Build.VERSION.SDK_INT >= 29)
+            startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+        else startForeground(1, n)
+
+        @Suppress("DEPRECATION")
+        val data = i.getParcelableExtra<Intent>("data") ?: run { stopSelf(); return START_NOT_STICKY }
+        val p = getSystemService(MediaProjectionManager::class.java)
+            .getMediaProjection(i.getIntExtra("code", 0), data)
+            ?: run { stopSelf(); return START_NOT_STICKY }
+        projection = p
+        p.registerCallback(object : MediaProjection.Callback() {
+            override fun onStop() { stopSelf() }
+        }, main)
+        wm = getSystemService(WindowManager::class.java)
+        val (w, h) = size()
+        reader = newReader(w, h)
+        display = p.createVirtualDisplay("gt", w, h, resources.displayMetrics.densityDpi,
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader!!.surface, null, main)
+        addViews()
+        main.post(loop)
+        return START_NOT_STICKY
+    }
+
+    private fun size(): Pair<Int, Int> {
+        val m = android.util.DisplayMetrics()
+        @Suppress("DEPRECATION")
+        getSystemService(DisplayManager::class.java)
+            .getDisplay(Display.DEFAULT_DISPLAY).getRealMetrics(m)
+        return m.widthPixels to m.heightPixels
+    }
+
+    private fun newReader(w: Int, h: Int) =
+        ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2)
+
+    override fun onConfigurationChanged(c: Configuration) {
+        super.onConfigurationChanged(c)
+        val d = display ?: return
+        val (w, h) = size()
+        val old = reader
+        reader = newReader(w, h)
+        d.resize(w, h, resources.displayMetrics.densityDpi)
+        d.surface = reader!!.surface
+        old?.close()
+        latest = null
+    }
+
+    private fun params(touch: Boolean, g: Int) = WindowManager.LayoutParams(
+        if (touch) -2 else -1, -2,
+        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            (if (touch) 0 else WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE),
+        PixelFormat.TRANSLUCENT
+    ).apply {
+        gravity = g
+        if (!touch) alpha = 0.8f
+    }
+
+    private fun addViews() {
+        panel = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            setBackgroundColor(Color.BLACK)
+            textSize = 16f
+            maxLines = 7
+            textDirection = View.TEXT_DIRECTION_RTL
+            setPadding(24, 12, 24, 12)
+            visibility = View.GONE
+        }
+        wm.addView(panel, params(false, Gravity.TOP))
+        val lp = params(true, Gravity.TOP or Gravity.LEFT).apply { x = 20; y = 300 }
+        toggle = TextView(this).apply {
+            text = "ع"
+            textSize = 24f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setBackgroundColor(0xCC2E7D32.toInt())
+            setPadding(32, 16, 32, 16)
+        }
+        var dx = 0f; var dy = 0f; var sx = 0; var sy = 0; var moved = false
+        toggle!!.setOnTouchListener { v, e ->
+            when (e.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    dx = e.rawX; dy = e.rawY; sx = lp.x; sy = lp.y; moved = false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (abs(e.rawX - dx) + abs(e.rawY - dy) > 20) moved = true
+                    if (moved) {
+                        lp.x = sx + (e.rawX - dx).toInt()
+                        lp.y = sy + (e.rawY - dy).toInt()
+                        wm.updateViewLayout(v, lp)
+                    }
+                }
+                MotionEvent.ACTION_UP -> if (!moved) {
+                    on = !on
+                    last = ""
+                    v.setBackgroundColor(if (on) 0xCC2E7D32.toInt() else 0xCC777777.toInt())
+                    if (!on) panel?.visibility = View.GONE
+                }
+            }
+            true
+        }
+        wm.addView(toggle, lp)
+    }
+
+    private val loop = object : Runnable {
+        override fun run() {
+            if (!alive) return
+            if (on && !busy) scan()
+            main.postDelayed(this, 900)
+        }
+    }
+
+    private fun grab(): Bitmap? {
+        val img = reader?.acquireLatestImage() ?: return latest
+        img.use {
+            val pl = it.planes[0]
+            val full = Bitmap.createBitmap(pl.rowStride / pl.pixelStride, it.height,
+                Bitmap.Config.ARGB_8888)
+            full.copyPixelsFromBuffer(pl.buffer)
+            latest = Bitmap.createBitmap(full, 0, 0, it.width, it.height)
+        }
+        return latest
+    }
+
+    private fun scan() {
+        val b = grab() ?: return
+        busy = true
+        // skip our own panel so it is not re-read
+        val top = if (panel?.visibility == View.VISIBLE) panel!!.height + 80 else 0
+        val src = if (top in 1 until b.height - 100)
+            Bitmap.createBitmap(b, 0, top, b.width, b.height - top) else b
+        ocr.process(InputImage.fromBitmap(src, 0))
+            .addOnSuccessListener { r ->
+                val lines = r.textBlocks
+                    .map { it.text.replace('\n', ' ').trim() }
+                    .filter { t -> t.count { c -> c in 'A'..'Z' || c in 'a'..'z' } >= 3 }
+                    .take(7)
+                val key = lines.joinToString("\n")
+                if (key.isEmpty() || key == last) { busy = false }
+                else { last = key; translate(lines) }
+            }
+            .addOnFailureListener { busy = false }
+    }
+
+    private fun translate(lines: List<String>) {
+        val out = arrayOfNulls<String>(lines.size)
+        var left = lines.size
+        fun done() {
+            if (--left > 0) return
+            busy = false
+            if (!alive || !on) return
+            panel?.text = out.filterNotNull().joinToString("\n")
+            panel?.visibility = View.VISIBLE
+        }
+        lines.forEachIndexed { n, s ->
+            val hit = cache.get(s)
+            if (hit != null) { out[n] = hit; done() }
+            else tr.translate(s)
+                .addOnSuccessListener { out[n] = it; cache.put(s, it) }
+                .addOnFailureListener { out[n] = "نزّل اللغة العربية من التطبيق أولاً" }
+                .addOnCompleteListener { done() }
+        }
+    }
+
+    override fun onDestroy() {
+        alive = false
+        main.removeCallbacksAndMessages(null)
+        panel?.let { wm.removeView(it) }
+        toggle?.let { wm.removeView(it) }
+        display?.release()
+        reader?.close()
+        projection?.stop()
+        ocr.close()
+        tr.close()
+        super.onDestroy()
+    }
+}
