@@ -88,6 +88,26 @@ class MainActivity : Activity() {
         })
         check("ترجمة بالعامية المصرية", "egyptian", true)
         check("ترجمة الصوت (تجريبي)", "audio", false)
+        label("ترجمة احترافية بالذكاء الاصطناعي (اختياري، بالنت)", 15f)
+        col.addView(EditText(this).apply {
+            hint = "الصق مفتاح Gemini هنا"
+            textSize = 14f
+            setTextColor(Color.WHITE)
+            setHintTextColor(0xAAFFFFFF.toInt())
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setText(prefs.getString("gemini_key", ""))
+            addTextChangedListener(object : android.text.TextWatcher {
+                override fun afterTextChanged(e: android.text.Editable) {
+                    prefs.edit().putString("gemini_key", e.toString().trim()).apply()
+                }
+                override fun beforeTextChanged(t: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun onTextChanged(t: CharSequence?, a: Int, b: Int, c: Int) {}
+            })
+        })
+        button("هات مفتاح مجاني من Google", 0xDD1565C0.toInt()) {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://aistudio.google.com/apikey")))
+        }
         slider("حجم الكلام", "size", 10f, 36f, 16f)
         slider("المكان: فوق ← تحت", "py", 0f, 0.85f, 0f)
         slider("المكان: يمين وشمال", "px", -0.125f, 0.125f, 0f)

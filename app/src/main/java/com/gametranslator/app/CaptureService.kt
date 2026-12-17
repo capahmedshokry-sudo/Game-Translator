@@ -39,6 +39,7 @@ class CaptureService : Service() {
     private var last = ""
     private var audio: AudioTranscriber? = null
     private var lastSubtitleAt = 0L
+    private val ai by lazy { AiTranslator(prefs) }
     private val cache = object : android.util.LruCache<String, String>(500) {}
     private val ocr = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
     private val tr = Translation.getClient(TranslatorOptions.Builder()
@@ -90,10 +91,16 @@ class CaptureService : Service() {
         fun blocked() = !alive || !on || editing ||
             SystemClock.elapsedRealtime() - lastSubtitleAt < 4000
         if (blocked()) return
-        tr.translate(Slang.normalize(heard)).addOnSuccessListener {
-            if (blocked()) return@addOnSuccessListener
-            panel?.text = if (prefs.getBoolean("egyptian", true)) Egyptian.convert(it) else it
+        fun show(t: String) {
+            if (blocked()) return
+            panel?.text = t
             panel?.visibility = View.VISIBLE
+        }
+        ai.translate(heard) { r ->
+            if (r != null) show(r)
+            else if (alive) tr.translate(Slang.normalize(heard)).addOnSuccessListener {
+                show(if (prefs.getBoolean("egyptian", true)) Egyptian.convert(it) else it)
+            }
         }
     }
 
@@ -280,7 +287,10 @@ class CaptureService : Service() {
                 android.graphics.Paint().apply { color = Color.BLACK })
         }
         val src = if (top > 0) Bitmap.createBitmap(clean, 0, top, b.width, b.height - top) else clean
-        ocr.process(InputImage.fromBitmap(src, 0))
+        // smaller frames make OCR noticeably cheaper; subtitles stay readable at 1280px
+        val input = if (src.width > 1280)
+            Bitmap.createScaledBitmap(src, 1280, src.height * 1280 / src.width, true) else src
+        ocr.process(InputImage.fromBitmap(input, 0))
             .addOnSuccessListener { r ->
                 val lines = r.textBlocks
                     .map { it.text.replace('\n', ' ').trim() }
@@ -289,7 +299,18 @@ class CaptureService : Service() {
                 val key = lines.joinToString("\n")
                 if (key.isNotEmpty()) lastSubtitleAt = SystemClock.elapsedRealtime()
                 if (key.isEmpty() || key == last) { busy = false }
-                else { last = key; translate(lines) }
+                else {
+                    last = key
+                    ai.translate(key) { r ->
+                        if (!alive) return@translate
+                        if (r == null) { translate(lines); return@translate }
+                        busy = false
+                        if (on && !editing) {
+                            panel?.text = r
+                            panel?.visibility = View.VISIBLE
+                        }
+                    }
+                }
             }
             .addOnFailureListener { busy = false }
     }
@@ -327,6 +348,7 @@ class CaptureService : Service() {
         reader?.close()
         projection?.stop()
         ocr.close()
+        ai.close()
         tr.close()
         super.onDestroy()
     }
