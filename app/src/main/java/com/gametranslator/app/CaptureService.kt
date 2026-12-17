@@ -37,6 +37,8 @@ class CaptureService : Service() {
     private var busy = false
     private var alive = true
     private var last = ""
+    private var audio: AudioTranscriber? = null
+    private var lastSubtitleAt = 0L
     private val cache = object : android.util.LruCache<String, String>(500) {}
     private val ocr = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
     private val tr = Translation.getClient(TranslatorOptions.Builder()
@@ -74,7 +76,25 @@ class CaptureService : Service() {
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader!!.surface, null, main)
         addViews()
         main.post(loop)
+        if (Build.VERSION.SDK_INT >= 29 && prefs.getBoolean("audio", false)) {
+            audio = AudioTranscriber(this, p,
+                { heard -> main.post { showSpeech(heard) } },
+                { main.post { android.widget.Toast.makeText(this, "ترجمة الصوت مش متاحة هنا", android.widget.Toast.LENGTH_LONG).show() } }
+            ).also { it.start() }
+        }
         return START_NOT_STICKY
+    }
+
+    private fun showSpeech(heard: String) {
+        // on-screen subtitles are more accurate than speech recognition, so they win
+        fun blocked() = !alive || !on || editing ||
+            SystemClock.elapsedRealtime() - lastSubtitleAt < 4000
+        if (blocked()) return
+        tr.translate(Slang.normalize(heard)).addOnSuccessListener {
+            if (blocked()) return@addOnSuccessListener
+            panel?.text = if (prefs.getBoolean("egyptian", true)) Egyptian.convert(it) else it
+            panel?.visibility = View.VISIBLE
+        }
     }
 
     private fun size(): Pair<Int, Int> {
@@ -267,6 +287,7 @@ class CaptureService : Service() {
                     .filter { t -> t.count { c -> c in 'A'..'Z' || c in 'a'..'z' } >= 3 }
                     .take(7)
                 val key = lines.joinToString("\n")
+                if (key.isNotEmpty()) lastSubtitleAt = SystemClock.elapsedRealtime()
                 if (key.isEmpty() || key == last) { busy = false }
                 else { last = key; translate(lines) }
             }
@@ -297,6 +318,7 @@ class CaptureService : Service() {
 
     override fun onDestroy() {
         alive = false
+        audio?.stop()
         main.removeCallbacksAndMessages(null)
         panel?.let { wm.removeView(it) }
         toggle?.let { wm.removeView(it) }

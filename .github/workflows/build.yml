@@ -9,6 +9,12 @@ jobs:
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: '8.11.1' }
+      - name: Download English speech model
+        run: |
+          curl -fsSL --retry 3 -o /tmp/model.zip https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip
+          unzip -q /tmp/model.zip -d /tmp/model
+          mkdir -p app/src/main/assets
+          mv /tmp/model/vosk-model-small-en-us-0.15 app/src/main/assets/model-en
       - run: gradle assembleDebug
       - run: cp app/build/outputs/apk/debug/app-debug.apk "GTA 5.apk"
       - uses: actions/upload-artifact@v4
