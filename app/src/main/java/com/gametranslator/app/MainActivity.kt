@@ -52,6 +52,12 @@ class MainActivity : Activity() {
             check(100 + prefs.getInt("mode", 0))
             setOnCheckedChangeListener { _, id -> prefs.edit().putInt("mode", id - 100).apply() }
         })
+        root.addView(android.widget.CheckBox(this).apply {
+            text = "ترجمة بالعامية المصرية"
+            textSize = 17f
+            isChecked = prefs.getBoolean("egyptian", true)
+            setOnCheckedChangeListener { _, v -> prefs.edit().putBoolean("egyptian", v).apply() }
+        })
         button("1. تنزيل العربية") { download() }
         button("2. تشغيل المترجم") { start() }
         button("إيقاف") {

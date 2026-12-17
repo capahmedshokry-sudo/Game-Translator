@@ -281,6 +281,7 @@ class CaptureService : Service() {
             busy = false
             if (!alive || !on || editing) return
             panel?.text = out.filterNotNull().joinToString("\n")
+                .let { if (prefs.getBoolean("egyptian", true)) Egyptian.convert(it) else it }
             panel?.visibility = View.VISIBLE
         }
         lines.forEachIndexed { n, s ->
